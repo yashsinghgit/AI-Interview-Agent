@@ -84,7 +84,7 @@ const getMyInterviews = async (req, res, next) => {
           .skip(skip)
           .limit(limit)
           .select(
-            "_id role difficulty status currentQuestion createdAt updatedAt finalReport.overallScore"
+            "_id title role difficulty status currentQuestion createdAt updatedAt durationMinutes expiresAt conversation.phase conversation.score conversation.subscores conversation.reason finalReport.overallScore"
           )
           .lean(),
         Interview.countDocuments({ user: userId }),

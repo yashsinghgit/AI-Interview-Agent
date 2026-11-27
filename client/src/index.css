@@ -58,3 +58,27 @@ body {
     transform: translateX(100%);
   }
 }
+
+/* Reusable pen mark styles */
+.pen-mark {
+  position: relative;
+  display: inline-block;
+  white-space: inherit;
+}
+
+.pen-mark-underline {
+  position: absolute;
+  left: 0;
+  bottom: -2px;
+  width: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.pen-mark-note {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.1;
+  color: var(--accent);
+  font-weight: 500;
+}

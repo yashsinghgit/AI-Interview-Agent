@@ -1,7 +1,9 @@
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, Link, useLocation } from "react-router-dom";
+import { Plus } from "lucide-react";
 
 function Navbar() {
   const navigate = useNavigate();
+  const location = useLocation();
 
   const isAuthenticated = Boolean(localStorage.getItem("token"));
 
@@ -15,13 +17,13 @@ function Navbar() {
     }
   };
 
-  const handleFeatures = () => {
+  const handleSampleReport = () => {
     if (window.location.pathname === "/") {
       document
-        .getElementById("features")
+        .getElementById("sample-report")
         ?.scrollIntoView({ behavior: "smooth" });
     } else {
-      navigate("/#features");
+      navigate("/#sample-report");
     }
   };
 
@@ -31,44 +33,72 @@ function Navbar() {
   };
 
   return (
-    <nav className="bg-white border-b border-gray-200">
-      <div className="max-w-6xl mx-auto px-6 py-4 flex justify-between items-center">
+    <nav className="bg-[var(--card)] border-b border-[var(--border)] sticky top-0 z-30 font-sans">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex justify-between items-center">
         {/* Logo */}
         <Link
           to={isAuthenticated ? "/dashboard" : "/"}
-          className="flex items-center gap-3"
+          className="flex items-center gap-2.5 focus:outline-none"
         >
-          <div className="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center">
-            <span className="text-white font-bold">AI</span>
+          <div className="w-7 h-7 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center font-mono font-bold text-xs tracking-tighter">
+            AI
           </div>
 
-          <span className="text-xl font-bold text-gray-900">
+          <span className="font-display text-xl text-[var(--foreground)] tracking-tight font-normal">
             InterviewAI
           </span>
         </Link>
 
         {/* Navigation */}
-        <div className="flex items-center gap-6">
+        <div className="flex items-center gap-4 sm:gap-6">
           {isAuthenticated ? (
             <>
               <Link
                 to="/dashboard"
-                className="hidden sm:block text-sm font-medium text-gray-600 hover:text-blue-600 transition"
+                className={`text-xs font-sans font-medium transition ${
+                  location.pathname === "/dashboard"
+                    ? "text-[var(--foreground)] font-semibold"
+                    : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                }`}
               >
                 Dashboard
               </Link>
 
               <Link
+                to="/resume"
+                className={`text-xs font-sans font-medium transition ${
+                  location.pathname === "/resume"
+                    ? "text-[var(--foreground)] font-semibold"
+                    : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                }`}
+              >
+                Resume
+              </Link>
+
+              <Link
                 to="/profile"
-                className="hidden sm:block text-sm font-medium text-gray-600 hover:text-blue-600 transition"
+                className={`text-xs font-sans font-medium transition ${
+                  location.pathname === "/profile"
+                    ? "text-[var(--foreground)] font-semibold"
+                    : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                }`}
               >
                 Profile
+              </Link>
+
+              {/* Outline New Interview action in header */}
+              <Link
+                to="/interview/setup"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[var(--border)] bg-transparent text-[var(--foreground)] text-xs font-sans font-medium hover:bg-[var(--muted)] transition focus:outline-none focus:ring-2 focus:ring-[var(--border)]"
+              >
+                <Plus size={13} />
+                <span>New interview</span>
               </Link>
 
               <button
                 type="button"
                 onClick={handleLogout}
-                className="text-sm font-semibold text-gray-600 hover:text-red-600 transition"
+                className="text-xs font-sans font-medium text-[var(--muted-foreground)] hover:text-[var(--destructive)] transition ml-1"
               >
                 Logout
               </button>
@@ -77,32 +107,32 @@ function Navbar() {
             <>
               <button
                 type="button"
-                onClick={handleFeatures}
-                className="hidden sm:block text-sm font-medium text-gray-600 hover:text-blue-600 transition"
+                onClick={handleHowItWorks}
+                className="hidden sm:block text-xs font-sans font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition cursor-pointer"
               >
-                Features
+                How it works
               </button>
 
               <button
                 type="button"
-                onClick={handleHowItWorks}
-                className="hidden sm:block text-sm font-medium text-gray-600 hover:text-blue-600 transition"
+                onClick={handleSampleReport}
+                className="hidden sm:block text-xs font-sans font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition cursor-pointer"
               >
-                How It Works
+                Sample report
               </button>
 
               <Link
                 to="/login"
-                className="text-sm font-semibold text-gray-600 hover:text-blue-600 transition"
+                className="text-xs font-sans font-medium text-[var(--foreground)] hover:text-[var(--accent)] transition"
               >
-                Login
+                Log in
               </Link>
 
               <Link
                 to="/register"
-                className="bg-blue-600 text-white px-4 py-2.5 rounded-lg text-sm font-semibold hover:bg-blue-700 transition shadow-sm"
+                className="rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] px-4 py-2 text-xs font-sans font-medium hover:opacity-95 transition shadow-xs focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
               >
-                Register
+                Start free
               </Link>
             </>
           )}

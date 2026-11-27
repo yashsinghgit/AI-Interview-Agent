@@ -13,10 +13,13 @@ const app = express();
 // Trust reverse proxies (Vercel, Cloudflare, AWS ELB) to correctly populate req.ip from X-Forwarded-For
 app.set("trust proxy", 1);
 
+const isDev = process.env.NODE_ENV !== "production";
+
 const allowedOrigins = new Set([
 	"https://ai-interview-agent-omega-eight.vercel.app",
 	"https://www.ai-interview-agent-omega-eight.vercel.app",
 	"http://localhost:5173",
+	"http://127.0.0.1:5173",
 ]);
 
 if (process.env.CLIENT_URL) {
@@ -25,11 +28,18 @@ if (process.env.CLIENT_URL) {
 
 const corsOptions = {
 	origin: (origin, callback) => {
-		if (!origin || allowedOrigins.has(origin) || allowedOrigins.has(origin.replace(/\/+$/, ""))) {
+		if (!origin) return callback(null, true);
+
+		const cleanOrigin = origin.replace(/\/+$/, "");
+		if (
+			allowedOrigins.has(cleanOrigin) ||
+			(isDev && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(cleanOrigin))
+		) {
 			return callback(null, true);
 		}
 
-		return callback(new Error("Origin is not allowed by CORS"));
+		console.warn(`[CORS] Blocked request from origin: ${origin}`);
+		return callback(new Error(`Origin ${origin} is not allowed by CORS`));
 	},
 	credentials: true,
 	methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],

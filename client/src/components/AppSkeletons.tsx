@@ -155,52 +155,80 @@ export function FeedbackReportSkeleton({ statusText }: { statusText?: string }) 
 export function DashboardSkeleton() {
   return (
     <div
-      className="space-y-10 animate-in fade-in duration-200"
+      className="space-y-8 animate-in fade-in duration-200"
       aria-busy="true"
       role="region"
       aria-label="Loading dashboard data"
     >
-      {/* 4 Stat Tiles */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
-        {[1, 2, 3, 4].map((i) => (
-          <div key={i} className="bg-white border border-gray-200 rounded-2xl shadow-sm p-6 space-y-2.5">
-            <Skeleton className="h-4 w-28" />
-            <Skeleton className="h-9 w-16" />
-            <Skeleton className="h-3 w-32" />
-          </div>
-        ))}
+      {/* Greeting Skeleton */}
+      <div className="space-y-2">
+        <Skeleton className="h-8 w-64 max-w-full" />
+        <Skeleton className="h-4 w-48" />
       </div>
 
-      {/* 5 Interview Rows */}
-      <div className="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
-        {/* Header */}
-        <div className="hidden md:grid grid-cols-[1.5fr_1fr_0.8fr_1fr] gap-4 px-6 py-4 bg-gray-50 border-b border-gray-200">
-          <Skeleton className="h-3 w-16" />
-          <Skeleton className="h-3 w-16" />
-          <Skeleton className="h-3 w-16" />
-          <div className="flex justify-end">
-            <Skeleton className="h-3 w-16" />
+      {/* Next Best Action Card Skeleton */}
+      <div className="rounded-xl border border-border bg-card p-5 sm:p-6 space-y-4">
+        <div className="flex items-center gap-2">
+          <Skeleton className="h-2 w-2 rounded-full" />
+          <Skeleton className="h-3 w-28" />
+        </div>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-2">
+            <Skeleton className="h-6 w-72 max-w-full" />
+            <Skeleton className="h-4 w-52" />
           </div>
+          <Skeleton className="h-10 w-36 rounded-md shrink-0" />
+        </div>
+      </div>
+
+      {/* Progress & Domain Competencies Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {/* Progress Trend */}
+        <div className="rounded-xl border border-border bg-card p-5 sm:p-6 space-y-4">
+          <Skeleton className="h-3 w-24" />
+          <Skeleton className="h-20 w-full" />
+          <Skeleton className="h-3 w-48" />
         </div>
 
-        {/* 5 Rows */}
-        {[1, 2, 3, 4, 5].map((i) => (
-          <div
-            key={i}
-            className="grid md:grid-cols-[1.5fr_1fr_0.8fr_1fr] gap-4 items-center px-6 py-5 border-b border-gray-100 last:border-b-0"
-          >
-            <div className="space-y-1.5">
-              <Skeleton className="h-5 w-44" />
-              <Skeleton className="h-3 w-28" />
-            </div>
-            <Skeleton className="h-4 w-24" />
-            <Skeleton className="h-6 w-20 rounded-full" />
-            <div className="flex items-center justify-end gap-3">
-              <Skeleton className="h-8 w-24 rounded-lg" />
-              <Skeleton className="h-8 w-8 rounded-lg" />
-            </div>
+        {/* Phase Competencies */}
+        <div className="rounded-xl border border-border bg-card p-5 sm:p-6 space-y-3.5">
+          <Skeleton className="h-3 w-36" />
+          <div className="space-y-3 pt-1">
+            {[1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="space-y-1">
+                <div className="flex justify-between">
+                  <Skeleton className="h-3 w-20" />
+                  <Skeleton className="h-3 w-8" />
+                </div>
+                <Skeleton className="h-1.5 w-full rounded-full" />
+              </div>
+            ))}
           </div>
-        ))}
+        </div>
+      </div>
+
+      {/* Interview List Skeleton */}
+      <div className="space-y-4">
+        <div className="flex items-center justify-between border-b border-border pb-3">
+          <Skeleton className="h-4 w-32" />
+          <Skeleton className="h-3 w-16" />
+        </div>
+
+        <div className="rounded-xl border border-border bg-card divide-y divide-border overflow-hidden">
+          {[1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-2">
+                <Skeleton className="h-5 w-48" />
+                <Skeleton className="h-3 w-24" />
+              </div>
+              <div className="flex items-center gap-3 self-end sm:self-center">
+                <Skeleton className="h-6 w-20 rounded-md" />
+                <Skeleton className="h-9 w-24 rounded-md" />
+                <Skeleton className="h-8 w-8 rounded-md" />
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );
