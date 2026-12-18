@@ -28,9 +28,29 @@ import {
   AlertDialogCancel,
 } from "../components/ui/alert-dialog";
 
+type InterviewPhase =
+  | "warmup"
+  | "resume"
+  | "technical"
+  | "problem_solving"
+  | "behavioral";
+
+const INTERVIEW_PHASES: Array<{ key: InterviewPhase; label: string }> = [
+  { key: "warmup", label: "Warm-up" },
+  { key: "resume", label: "Resume" },
+  { key: "technical", label: "Technical" },
+  { key: "problem_solving", label: "Problem-solving" },
+  { key: "behavioral", label: "Behavioral" },
+];
+
 interface InterviewQuestion {
   number: number;
+  phase?: InterviewPhase;
   question: string;
+  is_followup?: boolean;
+  based_on?: string;
+  transition?: string | null;
+  greeting?: string | null;
   category?: string;
   topic?: string;
   reason?: string;
@@ -42,14 +62,6 @@ interface Evaluation {
   evaluation: string;
   strengths: string[];
   weaknesses: string[];
-}
-
-type TopicStatus = "not_started" | "in_progress" | "covered";
-
-interface TopicProgress {
-  behavioral: TopicStatus;
-  technical: TopicStatus;
-  problemSolving: TopicStatus;
 }
 
 // Web Speech API interface definitions for TypeScript
@@ -115,6 +127,7 @@ function deriveSubScores(overallScore: number) {
 
 function InterviewPage() {
   const [question, setQuestion] = useState<InterviewQuestion | null>(null);
+  const [greeting, setGreeting] = useState<string | null>(null);
   const [roleTitle, setRoleTitle] = useState<string>("Technical Mock Interview");
   const [answer, setAnswer] = useState("");
   const [pendingQuestion, setPendingQuestion] = useState<InterviewQuestion | null>(null);
@@ -123,6 +136,9 @@ function InterviewPage() {
   const [loadingQuestion, setLoadingQuestion] = useState(true);
   const [submittingAnswer, setSubmittingAnswer] = useState(false);
   const [error, setError] = useState("");
+  const [isSessionExpired, setIsSessionExpired] = useState(false);
+  const [hasAnsweredQuestions, setHasAnsweredQuestions] = useState(false);
+  const [completingExpired, setCompletingExpired] = useState(false);
 
   // Delayed skeleton loading (only after 300ms) with 15s timeout
   const isBusy = loadingQuestion || submittingAnswer;
@@ -146,12 +162,6 @@ function InterviewPage() {
   // Voice dictation state
   const [isListening, setIsListening] = useState(false);
   const speechRecognitionRef = useRef<SpeechRecognitionInstance | null>(null);
-
-  const [topicProgress, setTopicProgress] = useState<TopicProgress>({
-    behavioral: "not_started",
-    technical: "in_progress",
-    problemSolving: "not_started",
-  });
 
   const questionLoaded = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -183,26 +193,6 @@ function InterviewPage() {
     };
   }, [answer]);
 
-  // Determine topic statuses dynamically from conversation history
-  const syncTopicProgress = (category?: string, conversationLen = 1) => {
-    const cat = (category || "").toLowerCase();
-    setTopicProgress(() => {
-      let b: TopicStatus = conversationLen > 3 ? "covered" : "not_started";
-      let t: TopicStatus = "in_progress";
-      let p: TopicStatus = conversationLen > 6 ? "covered" : "not_started";
-
-      if (cat.includes("behavioral")) {
-        b = "in_progress";
-      } else if (cat.includes("system") || cat.includes("problem") || cat.includes("scenario")) {
-        p = "in_progress";
-      } else {
-        t = "in_progress";
-      }
-
-      return { behavioral: b, technical: t, problemSolving: p };
-    });
-  };
-
   useEffect(() => {
     if (!id || questionLoaded.current) {
       return;
@@ -222,6 +212,10 @@ function InterviewPage() {
           setRoleTitle(interview.role);
         }
 
+        if (interview.greeting) {
+          setGreeting(interview.greeting);
+        }
+
         if (interview.expiresAt) {
           const endTime = new Date(interview.expiresAt).getTime();
           localStorage.setItem(`interviewEndTime_${id}`, String(endTime));
@@ -232,35 +226,52 @@ function InterviewPage() {
           return;
         }
 
-        if (interview.remainingSeconds === 0) {
-          setError("This interview session has expired. Time limit exceeded.");
+        const conversation = interview.conversation || [];
+        const answeredCount = conversation.filter(
+          (c: { answer?: string; status?: string; score?: number }) =>
+            Boolean(c.answer && c.answer.trim()) ||
+            c.status === "answered" ||
+            typeof c.score === "number"
+        ).length;
+        setHasAnsweredQuestions(answeredCount > 0);
+
+        if (interview.remainingSeconds === 0 || interview.isExpired) {
+          setIsSessionExpired(true);
+          setError("Interview session has expired. Time limit exceeded.");
           return;
         }
 
-        const conversation = interview.conversation || [];
         const latestQuestion = conversation[conversation.length - 1];
 
         if (latestQuestion && !latestQuestion.answer) {
           const restoredQ: InterviewQuestion = {
             number: interview.currentQuestion,
+            phase: latestQuestion.phase || interview.currentPhase || "warmup",
             question: latestQuestion.question,
+            is_followup: latestQuestion.is_followup,
+            based_on: latestQuestion.based_on,
+            transition: latestQuestion.transition,
             category: latestQuestion.category,
             topic: latestQuestion.topic,
             reason: latestQuestion.reason,
             decision: latestQuestion.decision,
           };
           setQuestion(restoredQ);
-          syncTopicProgress(restoredQ.category, conversation.length);
           return;
         }
 
         const questionResponse = await api.post(`/interviews/${id}/question`);
         const incomingQuestion = questionResponse.data.question;
+        if (questionResponse.data.greeting || incomingQuestion?.greeting) {
+          setGreeting(questionResponse.data.greeting || incomingQuestion?.greeting || null);
+        }
         setQuestion(incomingQuestion);
-        syncTopicProgress(incomingQuestion.category, conversation.length + 1);
       } catch (err) {
-        const axiosError = err as AxiosError<{ message?: string }>;
+        const axiosError = err as AxiosError<{ message?: string; isExpired?: boolean }>;
         console.error("Failed to load interview:", err);
+        if (axiosError.response?.status === 410 && axiosError.response?.data?.isExpired) {
+          setIsSessionExpired(true);
+        }
         setError(axiosError.response?.data?.message || "Unable to start the interview session. Please return to the setup page.");
       } finally {
         setLoadingQuestion(false);
@@ -270,11 +281,12 @@ function InterviewPage() {
     loadInterview();
   }, [id]);
 
-  // Timer logic - paused while user reviews evaluation
+  // Timer tracks server expiresAt wall-clock deadline directly
   useEffect(() => {
     if (!id) return;
 
     const storageKey = `interviewEndTime_${id}`;
+    localStorage.removeItem(`interviewPausedAt_${id}`);
     let savedEndTime = localStorage.getItem(storageKey);
 
     if (!savedEndTime) {
@@ -284,11 +296,7 @@ function InterviewPage() {
 
     const updateTimer = () => {
       const currentEndTime = Number(localStorage.getItem(storageKey));
-      const pausedAt = localStorage.getItem(`interviewPausedAt_${id}`);
-
-      const currentTime = pausedAt ? Number(pausedAt) : Date.now();
-      const remaining = Math.max(0, Math.floor((currentEndTime - currentTime) / 1000));
-
+      const remaining = Math.max(0, Math.floor((currentEndTime - Date.now()) / 1000));
       setTimeLeft(remaining);
     };
 
@@ -391,33 +399,9 @@ function InterviewPage() {
     }
   };
 
-  // Pause the interview timer while question or evaluation is loading, or during evaluation review
-  useEffect(() => {
-    if (!id) return;
-    const isPaused = Boolean(evaluation) || loadingQuestion || submittingAnswer;
-
-    if (isPaused) {
-      if (!localStorage.getItem(`interviewPausedAt_${id}`)) {
-        localStorage.setItem(`interviewPausedAt_${id}`, String(Date.now()));
-      }
-    } else {
-      const pausedAt = localStorage.getItem(`interviewPausedAt_${id}`);
-      if (pausedAt) {
-        const elapsed = Date.now() - Number(pausedAt);
-        const endTimeKey = `interviewEndTime_${id}`;
-        const savedEndTime = localStorage.getItem(endTimeKey);
-        if (savedEndTime) {
-          localStorage.setItem(endTimeKey, String(Number(savedEndTime) + elapsed));
-        }
-        localStorage.removeItem(`interviewPausedAt_${id}`);
-      }
-    }
-  }, [id, evaluation, loadingQuestion, submittingAnswer]);
-
   const minutes = Math.floor(timeLeft / 60).toString().padStart(2, "0");
   const seconds = (timeLeft % 60).toString().padStart(2, "0");
   const isTimerLow = timeLeft <= 120; // Last 2 minutes
-  const isTimerPaused = Boolean(evaluation) || loadingQuestion || submittingAnswer;
 
   // Total timer fraction (20 minutes = 1200 seconds)
   const timerPercentage = Math.max(0, Math.min(100, (timeLeft / (20 * 60)) * 100));
@@ -438,8 +422,6 @@ function InterviewPage() {
       return;
     }
 
-    localStorage.setItem(`interviewPausedAt_${id}`, String(Date.now()));
-
     try {
       setSubmittingAnswer(true);
       setError("");
@@ -449,6 +431,7 @@ function InterviewPage() {
       });
 
       setEvaluation(response.data.evaluation);
+      setHasAnsweredQuestions(true);
 
       if (response.data.finalReport) {
         const reasonText = response.data.enough_signal
@@ -469,21 +452,46 @@ function InterviewPage() {
         setAnswer("");
       }
     } catch (err) {
-      const axiosError = err as AxiosError<{ message?: string }>;
+      const axiosError = err as AxiosError<{ message?: string; isExpired?: boolean }>;
       console.error("Failed to submit answer:", err);
+      if (axiosError.response?.status === 410 && axiosError.response?.data?.isExpired) {
+        setIsSessionExpired(true);
+        setQuestion(null);
+      }
       setError(axiosError.response?.data?.message || "Failed to process your response. Please try again.");
     } finally {
-      const pausedAt = localStorage.getItem(`interviewPausedAt_${id}`);
-      if (pausedAt) {
-        const elapsed = Date.now() - Number(pausedAt);
-        const endTimeKey = `interviewEndTime_${id}`;
-        const savedEndTime = localStorage.getItem(endTimeKey);
-        if (savedEndTime) {
-          localStorage.setItem(endTimeKey, String(Number(savedEndTime) + elapsed));
-        }
-        localStorage.removeItem(`interviewPausedAt_${id}`);
-      }
       setSubmittingAnswer(false);
+    }
+  };
+
+  const handleSeeExpiredReport = async () => {
+    if (!id || completingExpired) return;
+    try {
+      setCompletingExpired(true);
+      const response = await api.patch(`/interviews/${id}/complete`, {
+        timedOut: true,
+      });
+      navigate(`/feedback/${id}`, {
+        state: {
+          interviewId: id,
+          finalReport: response.data?.interview?.finalReport,
+          endingReason: "Time limit reached (20 minutes).",
+        },
+      });
+    } catch (err) {
+      const axiosError = err as AxiosError<{ message?: string }>;
+      const reason =
+        axiosError.response?.data?.message ||
+        "Failed to generate your final report.";
+      toast.error(reason, {
+        duration: 6000,
+        action: {
+          label: "Retry",
+          onClick: () => handleSeeExpiredReport(),
+        },
+      });
+    } finally {
+      setCompletingExpired(false);
     }
   };
 
@@ -491,7 +499,6 @@ function InterviewPage() {
     if (!pendingQuestion) return;
 
     setQuestion(pendingQuestion);
-    syncTopicProgress(pendingQuestion.category);
     setPendingQuestion(null);
     setEvaluation(null);
     setError("");
@@ -545,21 +552,83 @@ function InterviewPage() {
     }
   };
 
-  // Conversational greeting separated from the question
-  const greetingText = useMemo(() => {
-    if (!question) return "";
-    if (question.number === 1) {
-      return "Welcome. Let's begin by reviewing your architectural and engineering approach.";
+  // Current phase derived strictly from the current question's `phase` field
+  const currentPhase: InterviewPhase = useMemo(() => {
+    const raw = question?.phase;
+    if (raw && INTERVIEW_PHASES.some((p) => p.key === raw)) {
+      return raw;
     }
-    if (question.decision === "follow_up") {
-      return "Following up on your previous answer:";
-    }
-    return "Moving to the next area of discussion:";
-  }, [question]);
+    return "warmup";
+  }, [question?.phase]);
 
-  // Loading Screen (Room Mode) with 300ms delayed skeleton
+  const currentPhaseIndex = useMemo(
+    () => Math.max(0, INTERVIEW_PHASES.findIndex((p) => p.key === currentPhase)),
+    [currentPhase]
+  );
+  const currentPhaseMeta = INTERVIEW_PHASES[currentPhaseIndex];
+
+  const answerPlaceholder = useMemo(() => {
+    switch (currentPhase) {
+      case "warmup":
+        return "Tell me in a few sentences...";
+      case "technical":
+        return "Clarify assumptions, explain your approach, call out trade-offs, and cover edge cases...";
+      case "problem_solving":
+        return "Think aloud, break the problem down step by step, and test your idea...";
+      case "resume":
+      case "behavioral":
+      default:
+        return "Set the situation, your task, the actions you took, and the measurable result...";
+    }
+  }, [currentPhase]);
+
+  // Loading / Error / Expired Screen (Room Mode) with 300ms delayed skeleton
   if (!question) {
     if (error) {
+      if (isSessionExpired) {
+        return (
+          <div className="min-h-screen bg-background flex items-center justify-center px-6">
+            <div className="bg-card border border-border rounded-lg p-8 max-w-md w-full text-center space-y-4 shadow-sm">
+              <h2 className="font-display text-2xl text-foreground font-normal">
+                Time&apos;s up
+              </h2>
+              <p className="font-sans text-sm text-muted-foreground leading-relaxed">
+                {hasAnsweredQuestions
+                  ? "Your 20 minutes are over. Let's see how you did."
+                  : "You didn't answer any questions this time."}
+              </p>
+              <div className="pt-2 flex flex-col gap-2">
+                {hasAnsweredQuestions ? (
+                  <button
+                    type="button"
+                    disabled={completingExpired}
+                    onClick={handleSeeExpiredReport}
+                    className="w-full min-h-[44px] py-2.5 px-4 bg-accent text-primary-foreground font-sans text-sm font-medium rounded-md hover:opacity-95 transition disabled:opacity-60 disabled:cursor-not-allowed"
+                  >
+                    {completingExpired ? "Putting your report together..." : "See your report"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => navigate("/interview/setup")}
+                    className="w-full min-h-[44px] py-2.5 px-4 bg-accent text-primary-foreground font-sans text-sm font-medium rounded-md hover:opacity-95 transition"
+                  >
+                    Start a new interview
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => navigate("/dashboard")}
+                  className="w-full min-h-[44px] py-2.5 px-4 bg-transparent text-muted-foreground hover:text-foreground font-sans text-sm transition"
+                >
+                  Return to Dashboard
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
       return (
         <div className="min-h-screen bg-background flex items-center justify-center px-6">
           <div className="bg-card border border-border rounded-lg p-8 max-w-md w-full text-center space-y-4 shadow-sm">
@@ -609,15 +678,18 @@ function InterviewPage() {
     );
   }
 
-  // Follow-up condition: ONLY if decision is follow_up AND question number > 1 (Never on question 1)
-  const isFollowUp = question.decision === "follow_up" && question.number > 1;
+  // Follow-up condition: ONLY if follow-up flag/decision is true AND question number > 1 (Never on question 1)
+  const isFollowUp = Boolean(
+    (question.is_followup || question.decision === "follow_up") &&
+      question.number > 1
+  );
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col relative">
       {/* THIN DRAINING LINE TIMER AT TOP EDGE OF SCREEN */}
       <div
         className="fixed top-0 left-0 right-0 h-[3px] bg-border/40 z-30 overflow-hidden"
-        title={isTimerPaused ? "Timer paused" : `${minutes}:${seconds} remaining`}
+        title={`${minutes}:${seconds} remaining`}
       >
         <div
           className={`h-full transition-all duration-1000 ease-linear ${
@@ -629,46 +701,69 @@ function InterviewPage() {
 
       {/* ROOM HEADER (Minimal top HUD with no boxed timer) */}
       <header className="border-b border-border bg-card/80 sticky top-0 z-20 backdrop-blur-sm">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
           {/* Left: Role presence */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <span className="w-2 h-2 rounded-full bg-support shrink-0" aria-label="Session live" />
-            <h1 className="font-sans text-xs sm:text-sm font-medium text-foreground truncate max-w-[200px] sm:max-w-[280px]">
+            <h1 className="font-sans text-xs sm:text-sm font-medium text-foreground truncate max-w-[120px] sm:max-w-[150px] lg:max-w-[200px]">
               {roleTitle}
             </h1>
           </div>
 
-          {/* Center: Dynamic Topic Coverage Tracker */}
-          <div className="hidden md:flex items-center gap-5 text-xs font-sans text-muted-foreground">
-            <div className="flex items-center gap-1.5">
-              <span className={`w-1.5 h-1.5 rounded-full ${topicProgress.behavioral === "covered" ? "bg-support" : topicProgress.behavioral === "in_progress" ? "bg-support" : "bg-border"}`} />
-              <span className={topicProgress.behavioral === "in_progress" ? "text-foreground font-medium" : ""}>Behavioral</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className={`w-1.5 h-1.5 rounded-full ${topicProgress.technical === "covered" ? "bg-support" : topicProgress.technical === "in_progress" ? "bg-support" : "bg-border"}`} />
-              <span className={topicProgress.technical === "in_progress" ? "text-foreground font-medium" : ""}>Technical</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className={`w-1.5 h-1.5 rounded-full ${topicProgress.problemSolving === "covered" ? "bg-support" : topicProgress.problemSolving === "in_progress" ? "bg-support" : "bg-border"}`} />
-              <span className={topicProgress.problemSolving === "in_progress" ? "text-foreground font-medium" : ""}>Problem Solving</span>
-            </div>
-          </div>
+          {/* Center: 5-step Phase Line (Desktop / Tablet) */}
+          <nav
+            aria-label="Interview phases"
+            className="hidden md:flex items-center gap-3 lg:gap-4 text-[11px] lg:text-xs font-sans shrink-0"
+          >
+            {INTERVIEW_PHASES.map((phaseItem, idx) => {
+              const isEarlier = idx < currentPhaseIndex;
+              const isCurrent = idx === currentPhaseIndex;
+
+              return (
+                <div
+                  key={phaseItem.key}
+                  aria-current={isCurrent ? "step" : undefined}
+                  className="flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 transition-colors ${
+                      isEarlier
+                        ? "bg-support"
+                        : isCurrent
+                          ? "bg-support ring-2 ring-support/25"
+                          : "bg-border"
+                    }`}
+                  />
+                  <span
+                    className={
+                      isCurrent
+                        ? "text-foreground font-semibold"
+                        : isEarlier
+                          ? "text-foreground/75"
+                          : "text-muted-foreground/60"
+                    }
+                  >
+                    {phaseItem.label}
+                  </span>
+                </div>
+              );
+            })}
+          </nav>
 
           {/* Right: Unboxed subtle timer reading and Session Exit */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <span
               className={`font-mono text-xs tabular-nums ${
                 isTimerLow ? "text-accent font-semibold" : "text-muted-foreground"
               }`}
             >
               {minutes}:{seconds}
-              {isTimerPaused && <span className="ml-1 text-[10px] uppercase font-sans text-muted-foreground">(Paused)</span>}
             </span>
 
             <button
               type="button"
               onClick={() => setShowLeaveConfirm(true)}
-              className="text-xs font-sans text-muted-foreground hover:text-foreground px-2 py-1 rounded transition"
+              className="min-h-[44px] inline-flex items-center text-xs font-sans text-muted-foreground hover:text-foreground px-2 rounded transition focus:outline-none focus:ring-2 focus:ring-support"
             >
               Leave
             </button>
@@ -676,11 +771,22 @@ function InterviewPage() {
             <button
               type="button"
               onClick={() => setShowExitConfirm(true)}
-              className="text-xs font-sans text-muted-foreground hover:text-foreground px-2 py-1 rounded transition"
+              className="min-h-[44px] inline-flex items-center text-xs font-sans font-medium text-foreground/85 hover:text-foreground px-2.5 rounded border border-border bg-card hover:bg-muted transition focus:outline-none focus:ring-2 focus:ring-support"
             >
               End Session
             </button>
           </div>
+        </div>
+
+        {/* Narrow-screen phase progress bar */}
+        <div className="md:hidden border-t border-border/60 px-4 py-1.5 flex items-center justify-between text-xs font-sans">
+          <div className="flex items-center gap-2 text-foreground font-medium">
+            <span className="w-1.5 h-1.5 rounded-full bg-support shrink-0" />
+            <span>{currentPhaseMeta.label}</span>
+          </div>
+          <span className="font-mono text-[11px] text-muted-foreground">
+            {currentPhaseIndex + 1} of {INTERVIEW_PHASES.length}
+          </span>
         </div>
       </header>
 
@@ -713,31 +819,35 @@ function InterviewPage() {
                 </div>
 
                 <div className="space-y-3">
-                  {/* Greeting (small, muted) separated from question */}
-                  <p className="font-sans text-xs text-muted-foreground leading-normal">
-                    {greetingText}
-                  </p>
+                  {/* Greeting (small, muted) shown ONLY on first question from API */}
+                  {question.number === 1 && greeting && (
+                    <p className="font-sans text-xs text-muted-foreground leading-normal">
+                      {greeting}
+                    </p>
+                  )}
 
                   {/* Follow-up Badge (ONLY if follow-up, and NEVER on question 1) */}
                   {isFollowUp && (
-                    <div className="inline-flex items-center gap-1.5 text-xs font-sans font-medium text-accent bg-accent/10 border border-accent/20 px-2.5 py-0.5 rounded-md">
-                      <Sparkles size={12} />
+                    <div className="inline-flex items-center gap-1.5 text-xs font-sans font-medium text-foreground bg-muted border border-border px-2.5 py-0.5 rounded-md">
+                      <Sparkles size={12} className="text-support" />
                       <span>Follow-up</span>
                     </div>
                   )}
 
-                  {/* The Question Text in Newsreader Variable ~28px, line-height 1.4, NO quotation marks */}
-                  <h2 className="font-reading text-[28px] leading-[1.4] font-normal text-foreground tracking-normal">
+                  {/* The Question Text in Newsreader Variable ~28px, line-height 1.45, NO quotation marks */}
+                  <h2 className="font-reading text-[28px] leading-[1.45] font-normal text-foreground tracking-normal">
                     {question.question}
                   </h2>
 
-                  {/* "From your resume" Chip under the question: uses --support-tint with 1px border in --border */}
-                  <div className="pt-1">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-sans text-support bg-support-tint border border-border px-2.5 py-0.5 rounded-md font-medium">
-                      <FileText size={11} className="text-support" />
-                      From your resume
-                    </span>
-                  </div>
+                  {/* Question context chip using `based_on` (hidden if empty) */}
+                  {question.based_on?.trim() && (
+                    <div className="pt-1">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-sans text-support bg-support-tint border border-border px-2.5 py-0.5 rounded-md font-medium">
+                        <FileText size={11} className="text-support shrink-0" />
+                        <span>{question.based_on.trim()}</span>
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -767,7 +877,7 @@ function InterviewPage() {
                       value={answer}
                       onChange={(e) => setAnswer(e.target.value)}
                       onKeyDown={handleKeyDown}
-                      placeholder="Discuss the technical decisions, architecture, explicit trade-offs, and concrete results..."
+                      placeholder={answerPlaceholder}
                       rows={9}
                       disabled={submittingAnswer}
                       className="w-full bg-transparent p-4 font-sans text-sm sm:text-base text-foreground placeholder:text-muted-foreground/60 leading-relaxed outline-none resize-y min-h-[190px] disabled:opacity-50"
@@ -787,7 +897,7 @@ function InterviewPage() {
                         type="button"
                         onClick={toggleSpeechRecognition}
                         disabled={submittingAnswer}
-                        className={`inline-flex items-center justify-center p-2.5 rounded-md border text-xs font-sans transition focus:outline-none focus:ring-2 focus:ring-support ${
+                        className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center p-2.5 rounded-md border text-xs font-sans transition focus:outline-none focus:ring-2 focus:ring-support ${
                           isListening
                             ? "bg-destructive/10 border-destructive/30 text-destructive animate-pulse"
                             : "bg-card border-border text-foreground hover:bg-muted"
@@ -802,20 +912,20 @@ function InterviewPage() {
                         )}
                       </button>
 
-                      {/* Submit Response Button (Only Accent Element on Screen, Distinct Lower-Contrast Disabled State) */}
+                      {/* Submit Response Button (Only Accent Element on Screen, Readable Disabled State) */}
                       <button
                         type="button"
                         onClick={handleSubmitAnswer}
                         disabled={submittingAnswer || !answer.trim()}
-                        className={`inline-flex items-center justify-center gap-2 font-sans text-sm font-medium px-5 py-2.5 rounded-md transition shadow-xs focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent ${
+                        className={`min-h-[44px] inline-flex items-center justify-center gap-2 font-sans text-sm font-medium px-5 py-2.5 rounded-md border transition focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent ${
                           submittingAnswer || !answer.trim()
-                            ? "bg-accent/65 text-white/90 cursor-not-allowed"
-                            : "bg-accent hover:opacity-95 text-white"
+                            ? "border-border bg-muted text-foreground/75 cursor-not-allowed"
+                            : "border-transparent bg-accent hover:opacity-95 text-primary-foreground shadow-xs"
                         }`}
                       >
                         {submittingAnswer ? (
                           <>
-                            <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                            <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
                             <span>Evaluating...</span>
                           </>
                         ) : (
@@ -829,105 +939,170 @@ function InterviewPage() {
                   </div>
                 </div>
 
-                {/* Right: STAR GUIDE Card using --support-tint with 1px border in --border */}
-                <div className="p-4 bg-support-tint border border-border rounded-lg space-y-3 font-sans">
-                  <div className="space-y-0.5">
+                {/* Right: Phase-aware Guide Card using --support-tint with 1px border in --border */}
+                {currentPhase === "warmup" ? (
+                  <div className="p-4 bg-support-tint border border-border rounded-lg space-y-2 font-sans">
                     <p className="text-xs font-semibold uppercase tracking-wider text-support">
-                      STAR Framework
+                      Warm-up Guide
                     </p>
-                    <p className="text-[11px] text-muted-foreground leading-snug">
-                      Ticks live as you cover each structural dimension:
+                    <p className="text-xs text-foreground leading-relaxed">
+                      Keep it short and personal. End with where you are now.
                     </p>
                   </div>
-
-                  <div className="space-y-2 pt-1">
-                    {/* Situation */}
-                    <div
-                      className={`flex items-start gap-2 text-xs transition-colors ${
-                        starStatus.situation ? "text-support font-medium" : "text-muted-foreground/70"
-                      }`}
-                    >
-                      <div
-                        className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 mt-0.5 border ${
-                          starStatus.situation ? "bg-support text-white border-support" : "border-border bg-card/60"
-                        }`}
-                      >
-                        {starStatus.situation && <Check size={10} />}
-                      </div>
-                      <div>
-                        <span className="font-semibold">Situation:</span>
-                        <span className="text-[11px] block text-muted-foreground">Context & problem background</span>
-                      </div>
+                ) : currentPhase === "technical" ? (
+                  <div className="p-4 bg-support-tint border border-border rounded-lg space-y-3 font-sans">
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-support">
+                        Technical Guide
+                      </p>
+                      <p className="text-[11px] text-muted-foreground leading-snug">
+                        Cover these four points clearly:
+                      </p>
+                    </div>
+                    <ul className="space-y-2 text-xs text-foreground">
+                      <li>
+                        <span className="font-semibold">Clarify</span>
+                        <span className="text-[11px] block text-muted-foreground">Scope, inputs & constraints</span>
+                      </li>
+                      <li>
+                        <span className="font-semibold">Approach</span>
+                        <span className="text-[11px] block text-muted-foreground">Core design & reasoning</span>
+                      </li>
+                      <li>
+                        <span className="font-semibold">Trade-offs</span>
+                        <span className="text-[11px] block text-muted-foreground">Alternatives & compromises</span>
+                      </li>
+                      <li>
+                        <span className="font-semibold">Edge cases</span>
+                        <span className="text-[11px] block text-muted-foreground">Failure modes & limits</span>
+                      </li>
+                    </ul>
+                  </div>
+                ) : currentPhase === "problem_solving" ? (
+                  <div className="p-4 bg-support-tint border border-border rounded-lg space-y-3 font-sans">
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-support">
+                        Problem-solving Guide
+                      </p>
+                      <p className="text-[11px] text-muted-foreground leading-snug">
+                        Walk the interviewer through:
+                      </p>
+                    </div>
+                    <ul className="space-y-2 text-xs text-foreground">
+                      <li>
+                        <span className="font-semibold">Think aloud</span>
+                        <span className="text-[11px] block text-muted-foreground">Share hypotheses as you go</span>
+                      </li>
+                      <li>
+                        <span className="font-semibold">Break it down</span>
+                        <span className="text-[11px] block text-muted-foreground">Isolate smaller sub-problems</span>
+                      </li>
+                      <li>
+                        <span className="font-semibold">Test your idea</span>
+                        <span className="text-[11px] block text-muted-foreground">Verify with concrete inputs</span>
+                      </li>
+                    </ul>
+                  </div>
+                ) : (
+                  <div className="p-4 bg-support-tint border border-border rounded-lg space-y-3 font-sans">
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-support">
+                        STAR Framework
+                      </p>
+                      <p className="text-[11px] text-muted-foreground leading-snug">
+                        Ticks live as you cover each structural dimension:
+                      </p>
                     </div>
 
-                    {/* Task */}
-                    <div
-                      className={`flex items-start gap-2 text-xs transition-colors ${
-                        starStatus.task ? "text-support font-medium" : "text-muted-foreground/70"
-                      }`}
-                    >
+                    <div className="space-y-2 pt-1">
+                      {/* Situation */}
                       <div
-                        className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 mt-0.5 border ${
-                          starStatus.task ? "bg-support text-white border-support" : "border-border bg-card/60"
+                        className={`flex items-start gap-2 text-xs transition-colors ${
+                          starStatus.situation ? "text-support font-medium" : "text-muted-foreground/70"
                         }`}
                       >
-                        {starStatus.task && <Check size={10} />}
+                        <div
+                          className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 mt-0.5 border ${
+                            starStatus.situation ? "bg-support text-white border-support" : "border-border bg-card/60"
+                          }`}
+                        >
+                          {starStatus.situation && <Check size={10} />}
+                        </div>
+                        <div>
+                          <span className="font-semibold">Situation:</span>
+                          <span className="text-[11px] block text-muted-foreground">Context & problem background</span>
+                        </div>
                       </div>
-                      <div>
-                        <span className="font-semibold">Task:</span>
-                        <span className="text-[11px] block text-muted-foreground">Your role & explicit target</span>
-                      </div>
-                    </div>
 
-                    {/* Action */}
-                    <div
-                      className={`flex items-start gap-2 text-xs transition-colors ${
-                        starStatus.action ? "text-support font-medium" : "text-muted-foreground/70"
-                      }`}
-                    >
+                      {/* Task */}
                       <div
-                        className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 mt-0.5 border ${
-                          starStatus.action ? "bg-support text-white border-support" : "border-border bg-card/60"
+                        className={`flex items-start gap-2 text-xs transition-colors ${
+                          starStatus.task ? "text-support font-medium" : "text-muted-foreground/70"
                         }`}
                       >
-                        {starStatus.action && <Check size={10} />}
+                        <div
+                          className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 mt-0.5 border ${
+                            starStatus.task ? "bg-support text-white border-support" : "border-border bg-card/60"
+                          }`}
+                        >
+                          {starStatus.task && <Check size={10} />}
+                        </div>
+                        <div>
+                          <span className="font-semibold">Task:</span>
+                          <span className="text-[11px] block text-muted-foreground">Your role & explicit target</span>
+                        </div>
                       </div>
-                      <div>
-                        <span className="font-semibold">Action:</span>
-                        <span className="text-[11px] block text-muted-foreground">Specific decisions & engineering</span>
-                      </div>
-                    </div>
 
-                    {/* Result */}
-                    <div
-                      className={`flex items-start gap-2 text-xs transition-colors ${
-                        starStatus.result ? "text-support font-medium" : "text-muted-foreground/70"
-                      }`}
-                    >
+                      {/* Action */}
                       <div
-                        className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 mt-0.5 border ${
-                          starStatus.result ? "bg-support text-white border-support" : "border-border bg-card/60"
+                        className={`flex items-start gap-2 text-xs transition-colors ${
+                          starStatus.action ? "text-support font-medium" : "text-muted-foreground/70"
                         }`}
                       >
-                        {starStatus.result && <Check size={10} />}
+                        <div
+                          className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 mt-0.5 border ${
+                            starStatus.action ? "bg-support text-white border-support" : "border-border bg-card/60"
+                          }`}
+                        >
+                          {starStatus.action && <Check size={10} />}
+                        </div>
+                        <div>
+                          <span className="font-semibold">Action:</span>
+                          <span className="text-[11px] block text-muted-foreground">Specific decisions & engineering</span>
+                        </div>
                       </div>
-                      <div>
-                        <span className="font-semibold">Result:</span>
-                        <span className="text-[11px] block text-muted-foreground">Measurable metrics & impact</span>
+
+                      {/* Result */}
+                      <div
+                        className={`flex items-start gap-2 text-xs transition-colors ${
+                          starStatus.result ? "text-support font-medium" : "text-muted-foreground/70"
+                        }`}
+                      >
+                        <div
+                          className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 mt-0.5 border ${
+                            starStatus.result ? "bg-support text-white border-support" : "border-border bg-card/60"
+                          }`}
+                        >
+                          {starStatus.result && <Check size={10} />}
+                        </div>
+                        <div>
+                          <span className="font-semibold">Result:</span>
+                          <span className="text-[11px] block text-muted-foreground">Measurable metrics & impact</span>
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
+                )}
               </div>
             </div>
           </div>
         ) : (
-          /* ANSWER EVALUATION / FEEDBACK SCREEN (Room Mode, Timer Paused) */
+          /* ANSWER EVALUATION / FEEDBACK SCREEN (Room Mode) */
           <div className="space-y-8 animate-in fade-in duration-150">
-            {/* Header banner explaining timer state */}
+            {/* Header banner showing evaluation state and live remaining time */}
             <div className="flex items-center justify-between p-3 bg-muted border border-border rounded-md text-xs font-sans text-muted-foreground">
               <span className="flex items-center gap-2 font-medium text-foreground">
-                Timer paused while you review your evaluation
+                Answer evaluation
               </span>
               <span className="font-mono">{minutes}:{seconds} remaining</span>
             </div>

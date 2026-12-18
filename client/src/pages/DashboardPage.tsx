@@ -21,6 +21,8 @@ interface ConversationSnippet {
   phase?: string;
   score?: number;
   reason?: string;
+  status?: string;
+  answer?: string;
   subscores?: {
     structure?: number;
     depth?: number;
@@ -35,6 +37,7 @@ interface InterviewItem {
   role?: string;
   difficulty?: string;
   status: "in-progress" | "completed";
+  isExpired?: boolean;
   currentQuestion?: number;
   createdAt: string;
   durationMinutes?: number;
@@ -43,6 +46,16 @@ interface InterviewItem {
   finalReport?: {
     overallScore: number;
   };
+}
+
+function isInterviewExpired(item: InterviewItem): boolean {
+  if (item.isExpired) return true;
+  if (item.status !== "in-progress") return false;
+  const expiresAtMs = item.expiresAt
+    ? new Date(item.expiresAt).getTime()
+    : new Date(item.createdAt).getTime() +
+      (item.durationMinutes || 20) * 60 * 1000;
+  return Date.now() >= expiresAtMs;
 }
 
 interface UserProfile {
@@ -133,6 +146,7 @@ export default function DashboardPage() {
   const [showAllInProgress, setShowAllInProgress] = useState(false);
   const [showAllCompleted, setShowAllCompleted] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [completingExpiredId, setCompletingExpiredId] = useState<string | null>(null);
 
   const pendingDeletionsRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map()
@@ -199,9 +213,19 @@ export default function DashboardPage() {
     };
   }, []);
 
-  // Group interviews
+  // Group interviews (never count expired interviews as in-progress)
   const inProgressList = useMemo(
-    () => interviews.filter((i) => i.status === "in-progress"),
+    () =>
+      interviews.filter(
+        (i) => i.status === "in-progress" && !isInterviewExpired(i)
+      ),
+    [interviews]
+  );
+  const expiredList = useMemo(
+    () =>
+      interviews.filter(
+        (i) => i.status === "in-progress" && isInterviewExpired(i)
+      ),
     [interviews]
   );
   const completedList = useMemo(
@@ -215,7 +239,7 @@ export default function DashboardPage() {
     [interviews]
   );
 
-  // 1. In-progress interview priority
+  // 1. Live in-progress interview priority (ignores expired interviews)
   const activeInterview = inProgressList[0] || null;
 
   // Compute remaining time for active interview
@@ -283,6 +307,37 @@ export default function DashboardPage() {
     scoredPhases.sort((a, b) => (a.avg || 0) - (b.avg || 0));
     return scoredPhases[0].label;
   }, [phaseCompetencies]);
+
+  const handleSeeExpiredReport = async (item: InterviewItem) => {
+    if (completingExpiredId) return;
+    try {
+      setCompletingExpiredId(item._id);
+      const response = await api.patch(`/interviews/${item._id}/complete`, {
+        timedOut: true,
+      });
+      navigate(`/feedback/${item._id}`, {
+        state: {
+          interviewId: item._id,
+          finalReport: response.data?.interview?.finalReport,
+          endingReason: "Time limit reached (20 minutes).",
+        },
+      });
+    } catch (err) {
+      const axiosError = err as AxiosError<{ message?: string }>;
+      const reason =
+        axiosError.response?.data?.message ||
+        "Failed to generate report for expired interview.";
+      toast.error(reason, {
+        duration: 6000,
+        action: {
+          label: "Retry",
+          onClick: () => handleSeeExpiredReport(item),
+        },
+      });
+    } finally {
+      setCompletingExpiredId(null);
+    }
+  };
 
   // Handle immediate removal with 6s Undo toast
   const handleDeleteInterview = (interviewId: string) => {
@@ -662,6 +717,93 @@ export default function DashboardPage() {
                             className="px-3.5 py-1.5 rounded-md border border-border bg-background text-foreground text-xs font-sans uppercase tracking-wider font-medium hover:bg-muted transition"
                           >
                             Continue
+                          </button>
+
+                          {/* Overflow Menu with Delete */}
+                          <div className="relative" data-overflow-menu>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenMenuId((prev) =>
+                                  prev === item._id ? null : item._id
+                                );
+                              }}
+                              className="p-2 text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition"
+                              title="More options"
+                              aria-label="More options"
+                              aria-expanded={openMenuId === item._id}
+                            >
+                              <MoreVertical size={15} />
+                            </button>
+
+                            {openMenuId === item._id && (
+                              <div className="absolute right-0 top-full mt-1 w-44 bg-card border border-border rounded-md shadow-md py-1 z-20 font-sans">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteInterview(item._id);
+                                  }}
+                                  className="w-full flex items-center gap-2 px-3 py-2 text-xs font-sans uppercase tracking-wider text-destructive hover:bg-muted transition text-left"
+                                >
+                                  <Trash2 size={13} />
+                                  Delete interview
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* EXPIRED GROUP (Time ran out) */}
+              {expiredList.length > 0 && (
+                <section className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-sans uppercase tracking-wider font-semibold text-foreground">
+                      Time ran out ({expiredList.length})
+                    </h3>
+                  </div>
+
+                  <div className="bg-card border border-border rounded-xl divide-y divide-border overflow-hidden shadow-xs">
+                    {expiredList.map((item) => (
+                      <div
+                        key={item._id}
+                        className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-muted/30 transition"
+                      >
+                        {/* Title and metadata */}
+                        <div className="min-w-0 space-y-1">
+                          <p className="text-sm font-semibold text-foreground truncate font-sans">
+                            {item.title || item.role || "Technical Interview"}
+                          </p>
+                          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                            <span className="font-mono">{formatDossierDate(item.createdAt)}</span>
+                            {item.difficulty && (
+                              <>
+                                <span>•</span>
+                                <span className="capitalize font-sans">{item.difficulty}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Status + Actions */}
+                        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-sans bg-muted text-muted-foreground border border-border">
+                            Time ran out
+                          </span>
+
+                          <button
+                            type="button"
+                            disabled={completingExpiredId === item._id}
+                            onClick={() => handleSeeExpiredReport(item)}
+                            className="px-3.5 py-1.5 rounded-md border border-border bg-background text-foreground text-xs font-sans uppercase tracking-wider font-medium hover:bg-muted transition disabled:opacity-60 disabled:cursor-not-allowed"
+                          >
+                            {completingExpiredId === item._id ? "Loading..." : "See report"}
                           </button>
 
                           {/* Overflow Menu with Delete */}

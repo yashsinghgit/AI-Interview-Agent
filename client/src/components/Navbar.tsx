@@ -86,14 +86,16 @@ function Navbar() {
                 Profile
               </Link>
 
-              {/* Outline New Interview action in header */}
-              <Link
-                to="/interview/setup"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[var(--border)] bg-transparent text-[var(--foreground)] text-xs font-sans font-medium hover:bg-[var(--muted)] transition focus:outline-none focus:ring-2 focus:ring-[var(--border)]"
-              >
-                <Plus size={13} />
-                <span>New interview</span>
-              </Link>
+              {/* Outline New Interview action in header (not needed on setup page) */}
+              {location.pathname !== "/interview/setup" && (
+                <Link
+                  to="/interview/setup"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[var(--border)] bg-transparent text-[var(--foreground)] text-xs font-sans font-medium hover:bg-[var(--muted)] transition focus:outline-none focus:ring-2 focus:ring-[var(--border)]"
+                >
+                  <Plus size={13} />
+                  <span>New interview</span>
+                </Link>
+              )}
 
               <button
                 type="button"

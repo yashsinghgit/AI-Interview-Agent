@@ -1,238 +1,129 @@
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
-import { Upload, FileText, CheckCircle2, ArrowRight } from "lucide-react";
-import { parseResumeFile, MAX_FILE_SIZE, MAX_TEXT_LENGTH } from "../utils/resumeParser";
+import { useNavigate, Link } from "react-router-dom";
+import { ArrowRight } from "lucide-react";
+import Navbar from "../components/Navbar";
+import ResumeUploadBox, {
+  type ResumeUploadStatus,
+} from "../components/ResumeUploadBox";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogAction,
+  AlertDialogCancel,
+} from "../components/ui/alert-dialog";
 
 function ResumePage() {
   const navigate = useNavigate();
 
-  const [file, setFile] = useState<File | null>(null);
   const [resumeText, setResumeText] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [fileName, setFileName] = useState("");
+  const [uploadStatus, setUploadStatus] = useState<ResumeUploadStatus>("idle");
+  const [showRemoveConfirm, setShowRemoveConfirm] = useState(false);
 
   // Purge any legacy plaintext resume stored in localStorage on load
   useEffect(() => {
     localStorage.removeItem("resumeText");
   }, []);
 
-  const handleFileChange = async (
-    event: React.ChangeEvent<HTMLInputElement>,
-  ) => {
-    const selectedFile = event.target.files?.[0];
-
-    if (!selectedFile) return;
-
-    if (selectedFile.size > MAX_FILE_SIZE) {
-      setError("File size exceeds the 5MB limit. Please upload a smaller resume.");
-      event.target.value = "";
-      return;
-    }
-
-    setFile(selectedFile);
-    setResumeText("");
-    setError("");
-    setLoading(true);
-
-    try {
-      const parsed = await parseResumeFile(selectedFile);
-      setResumeText(parsed.text);
-    } catch (error: unknown) {
-      console.error("RESUME EXTRACTION ERROR:", error);
-      setError(
-        (error as Error)?.message || "Failed to extract text from the resume.",
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+  const isParsing = uploadStatus === "parsing";
+  const canContinue = Boolean(resumeText) && !isParsing;
 
   const handleContinue = () => {
-    if (!resumeText) {
-      setError("Please upload a valid resume first.");
-      return;
-    }
+    if (!canContinue) return;
 
     // Pass resume text safely in React Router memory state instead of localStorage
-    navigate("/interview/setup", { state: { resumeText } });
+    navigate("/interview/setup", { state: { resumeText, fileName } });
+  };
+
+  const handleConfirmRemove = () => {
+    setResumeText("");
+    setFileName("");
+    setUploadStatus("idle");
+    setShowRemoveConfirm(false);
   };
 
   return (
-    <div className="min-h-screen bg-gray-100 flex flex-col">
-      {/* Header */}
-      <header className="bg-white border-b border-gray-200">
-        <div className="max-w-6xl mx-auto w-full px-6 py-4 flex items-center justify-between">
-          <button
-            onClick={() => navigate("/dashboard")}
-            className="flex items-center gap-3"
-          >
-            <div className="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center">
-              <span className="text-white font-bold">AI</span>
-            </div>
+    <div className="min-h-screen bg-background text-foreground flex flex-col font-sans">
+      <Navbar />
 
-            <span className="text-xl font-bold text-gray-900">
-              InterviewAI
-            </span>
-          </button>
+      <main className="flex-1 max-w-2xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-8">
+        {/* Heading */}
+        <header className="space-y-2">
+          <h1 className="font-display text-3xl sm:text-4xl font-normal tracking-tight text-foreground">
+            Your resume
+          </h1>
+          <p className="text-sm sm:text-base text-muted-foreground leading-relaxed">
+            Your questions are built from it. It is read in your browser and
+            only the text is sent when you start an interview.
+          </p>
+        </header>
 
-          <button
-            onClick={() => navigate("/dashboard")}
-            className="text-sm font-medium text-gray-500 hover:text-blue-600 transition"
-          >
-            Dashboard
-          </button>
-        </div>
-      </header>
+        {/* Upload Card */}
+        <section className="bg-card border border-border rounded-xl p-5 sm:p-8 space-y-6">
+          <ResumeUploadBox
+            resumeText={resumeText}
+            fileName={fileName}
+            onParsed={(text, parsedFileName) => {
+              setResumeText(text);
+              setFileName(parsedFileName);
+            }}
+            onRequestRemove={() => setShowRemoveConfirm(true)}
+            onStateChange={setUploadStatus}
+            inputId="resume-upload"
+          />
 
-      {/* Main */}
-      <main className="flex-1 px-6 py-10">
-        <div className="max-w-4xl mx-auto">
-          {/* Heading */}
-          <div className="text-center mb-8">
-            <div className="w-12 h-12 mx-auto mb-4 rounded-xl bg-blue-50 flex items-center justify-center">
-              <FileText size={23} className="text-blue-600" />
-            </div>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2">
+            <Link
+              to="/interview/setup"
+              className="min-h-[44px] inline-flex items-center text-sm text-muted-foreground hover:text-foreground underline underline-offset-4 transition focus:outline-none focus:ring-2 focus:ring-support rounded px-1 -ml-1"
+            >
+              Skip, I&apos;ll paste it later
+            </Link>
 
-            <h1 className="text-3xl md:text-4xl font-bold tracking-tight text-gray-900">
-              Upload Your Resume
-            </h1>
-
-            <p className="mt-3 text-gray-500 max-w-2xl mx-auto">
-              Upload your resume so InterviewAI can personalize your interview
-              questions and make your practice more relevant.
-            </p>
-          </div>
-
-          {/* Main Card */}
-          <div className="bg-white border border-gray-200 rounded-2xl shadow-sm p-6 md:p-8">
-            {/* Upload Area */}
-            <div>
-              <label
-                htmlFor="resume-upload"
-                className="group block cursor-pointer"
-              >
-                <div className="border-2 border-dashed border-gray-300 rounded-xl p-8 md:p-10 text-center hover:border-blue-400 hover:bg-blue-50/30 transition">
-                  <div className="w-14 h-14 mx-auto rounded-xl bg-blue-50 flex items-center justify-center group-hover:bg-blue-100 transition">
-                    <Upload size={26} className="text-blue-600" />
-                  </div>
-
-                  <h2 className="mt-5 text-lg font-bold text-gray-900">
-                    Upload your resume
-                  </h2>
-
-                  <p className="mt-2 text-sm text-gray-500">
-                    Drag and drop your file here or click to browse
-                  </p>
-
-                  <p className="mt-3 text-xs text-gray-400">
-                    Supported formats: PDF and DOCX
-                  </p>
-                </div>
-              </label>
-
-              <input
-                id="resume-upload"
-                type="file"
-                accept=".pdf,.docx"
-                onChange={handleFileChange}
-                className="hidden"
-              />
-            </div>
-
-            {/* Selected File */}
-            {file && (
-              <div className="mt-5 flex items-center gap-3 rounded-xl border border-green-200 bg-green-50 px-4 py-3">
-                <div className="w-9 h-9 rounded-lg bg-white flex items-center justify-center">
-                  <CheckCircle2 size={20} className="text-green-600" />
-                </div>
-
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-gray-900 truncate">
-                    {file.name}
-                  </p>
-
-                  <p className="text-xs text-green-600 mt-0.5">
-                    Resume uploaded successfully
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* Loading */}
-            {loading && (
-              <div className="mt-5 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3">
-                <p className="text-sm font-medium text-blue-700">
-                  Extracting resume text...
-                </p>
-              </div>
-            )}
-
-            {/* Error */}
-            {error && (
-              <div className="mt-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3">
-                <p className="text-sm font-medium text-red-600">
-                  {error}
-                </p>
-              </div>
-            )}
-
-            {/* Extracted Text */}
-            {resumeText && !loading && (
-              <div className="mt-7">
-                <div className="flex items-center justify-between mb-2">
-                  <label
-                    htmlFor="resume-text"
-                    className="text-sm font-semibold text-gray-700"
-                  >
-                    Extracted Resume Text
-                  </label>
-
-                  <div className="flex items-center gap-3">
-                    <span className="text-xs text-gray-500">
-                      {resumeText.length.toLocaleString()} / 50,000 characters
-                    </span>
-                    <span className="text-xs text-gray-400">
-                      Editable
-                    </span>
-                  </div>
-                </div>
-
-                <textarea
-                  id="resume-text"
-                  value={resumeText}
-                  maxLength={MAX_TEXT_LENGTH}
-                  onChange={(e) => {
-                    setResumeText(e.target.value);
-                  }}
-                  rows={12}
-                  className="w-full border border-gray-300 rounded-xl p-4 text-sm text-gray-900 leading-relaxed resize-none outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition"
-                />
-
-                <p className="text-sm text-gray-500 mt-2">
-                  Review the extracted text and edit anything that was parsed
-                  incorrectly.
-                </p>
-              </div>
-            )}
-
-            {/* Continue */}
             <button
               type="button"
               onClick={handleContinue}
-              disabled={!resumeText || loading}
-              className="w-full mt-8 bg-blue-600 text-white py-3 rounded-lg font-semibold hover:bg-blue-700 transition shadow-sm disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              disabled={!canContinue}
+              className={`min-h-[44px] w-full sm:w-auto px-5 py-2.5 rounded-md font-sans text-sm font-medium border transition flex items-center justify-center gap-2 focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 ${
+                !canContinue
+                  ? "border-border bg-muted text-foreground/75 cursor-not-allowed"
+                  : "border-transparent bg-accent text-primary-foreground hover:opacity-95 shadow-xs"
+              }`}
             >
-              Continue to Interview Setup
-              <ArrowRight size={18} />
+              <span>Continue to interview setup</span>
+              <ArrowRight size={15} />
             </button>
           </div>
-
-          {/* Bottom Note */}
-          <p className="text-center text-xs text-gray-400 mt-5">
-            Your resume text is used to personalize your interview experience.
-          </p>
-        </div>
+        </section>
       </main>
+
+      {/* Existing AlertDialog for Remove */}
+      <AlertDialog open={showRemoveConfirm} onOpenChange={setShowRemoveConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove uploaded resume?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This clears the extracted text from this page. You can upload a
+              file again or paste your resume during interview setup.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel
+              autoFocus
+              onClick={() => setShowRemoveConfirm(false)}
+            >
+              Keep resume
+            </AlertDialogCancel>
+            <AlertDialogAction isDestructive onClick={handleConfirmRemove}>
+              Remove resume
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

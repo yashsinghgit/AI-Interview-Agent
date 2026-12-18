@@ -10,6 +10,24 @@ const {
   generateFinalReport,
 } = aiService;
 
+const getEffectiveExpiresAt = (interview) =>
+  interview.expiresAt ||
+  new Date(
+    new Date(interview.createdAt).getTime() +
+      (interview.durationMinutes || 20) * 60 * 1000
+  );
+
+const countAnsweredQuestions = (conversation = []) =>
+  Array.isArray(conversation)
+    ? conversation.filter(
+        (item) =>
+          item &&
+          (item.status === "answered" ||
+            typeof item.score === "number" ||
+            Boolean(typeof item.answer === "string" && item.answer.trim()))
+      ).length
+    : 0;
+
 // ==========================================
 // CREATE INTERVIEW
 // ==========================================
@@ -84,7 +102,7 @@ const getMyInterviews = async (req, res, next) => {
           .skip(skip)
           .limit(limit)
           .select(
-            "_id title role difficulty status currentQuestion createdAt updatedAt durationMinutes expiresAt conversation.phase conversation.score conversation.subscores conversation.reason finalReport.overallScore"
+            "_id title role difficulty status currentQuestion createdAt updatedAt durationMinutes expiresAt conversation.status conversation.phase conversation.score conversation.subscores conversation.reason finalReport.overallScore"
           )
           .lean(),
         Interview.countDocuments({ user: userId }),
@@ -116,9 +134,19 @@ const getMyInterviews = async (req, res, next) => {
         ? Math.round(scoreAgg[0].avgScore)
         : 0;
 
+    const now = new Date();
+    const normalizedInterviews = interviews.map((item) => {
+      const effectiveExpiresAt = getEffectiveExpiresAt(item);
+      const isExpired =
+        item.status === "in-progress" &&
+        now >= new Date(effectiveExpiresAt) &&
+        countAnsweredQuestions(item.conversation) > 0;
+      return isExpired ? { ...item, isExpired: true } : item;
+    });
+
     return res.status(200).json({
       message: "Interviews retrieved successfully",
-      interviews,
+      interviews: normalizedInterviews,
       pagination: {
         total: totalInterviews,
         page,
@@ -174,6 +202,13 @@ const getInterviewById = async (req, res, next) => {
         (new Date(effectiveExpiresAt).getTime() - now.getTime()) / 1000
       )
     );
+    if (
+      interviewObj.status === "in-progress" &&
+      now >= new Date(effectiveExpiresAt) &&
+      countAnsweredQuestions(interviewObj.conversation) > 0
+    ) {
+      interviewObj.isExpired = true;
+    }
 
     return res.status(200).json({
       message: "Interview retrieved successfully",
@@ -914,15 +949,21 @@ const completeInterview = async (req, res, next) => {
     }
 
     const now = new Date();
-    const effectiveExpiresAt =
-      interview.expiresAt ||
-      new Date(interview.createdAt.getTime() + (interview.durationMinutes || 20) * 60 * 1000);
+    const effectiveExpiresAt = getEffectiveExpiresAt(interview);
     const isActuallyTimedOut = timedOut || now >= new Date(effectiveExpiresAt);
+    const answeredCount = countAnsweredQuestions(interview.conversation);
+
+    if (answeredCount === 0) {
+      return res.status(400).json({
+        message:
+          "You didn't answer any questions in this session, so a report cannot be generated.",
+      });
+    }
 
     const minimumQuestions =
       interview.interviewPlan?.interviewStrategy?.questionRange?.minimum || 5;
 
-    if (!isActuallyTimedOut && interview.currentQuestion < minimumQuestions) {
+    if (!isActuallyTimedOut && answeredCount < minimumQuestions) {
       return res.status(400).json({
         message: `Minimum ${minimumQuestions} questions are required to complete the interview`,
       });

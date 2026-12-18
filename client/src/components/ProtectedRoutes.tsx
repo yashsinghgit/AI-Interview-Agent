@@ -7,13 +7,8 @@ function ProtectedRoutes() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
 
   useEffect(() => {
-    console.log("🔥 ProtectedRoutes is running")
-    
-
     async function checkAuthentication() {
-
       const token = localStorage.getItem("token");
-       console.log("🔑 Token found:", token);
 
       // No token → definitely not logged in
       if (!token) {
@@ -25,17 +20,11 @@ function ProtectedRoutes() {
       try {
         // Ask backend to validate the token
         await api.get("/profile");
-
-        console.log("✅ Token is valid");
-
         setIsAuthenticated(true);
-        console.log("✅ User is authenticated");
       } catch {
         // Token is invalid/expired
         localStorage.removeItem("token");
         setIsAuthenticated(false);
-        console.log("❌ Token is invalid or expired");
-
       } finally {
         setIsChecking(false);
       }
